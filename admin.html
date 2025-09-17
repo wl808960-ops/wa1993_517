@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head><meta charset="utf-8"><title>لوحة المدير - توقعات</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<div class="header"><div>لوحة المدير</div><div><a href="user.html">صفحة المشاركين</a></div></div>
+<div class="container">
+  <div class="card">
+    <h2>قائمة الفرق (محملة تلقائياً)</h2>
+    <div id="teamsSummary" class="small">تحميل القائمة...</div>
+  </div>
+
+  <div class="card">
+    <h2>إضافة مباريات دفعة واحدة</h2>
+    <div id="matchesBulk"></div>
+    <button id="addRowBulk">إضافة صف</button>
+    <button id="addBulkBtn">حفظ كل المباريات</button>
+    <template id="bulk-template">
+      <div class="bulk-row" style="display:flex;gap:8px;align-items:center;margin-top:8px;">
+        <select class="bulk-home"></select>
+        <select class="bulk-away"></select>
+        <input class="bulk-date" type="datetime-local" />
+      </div>
+    </template>
+    <div class="small">اختر الفرق من القوائم المنسدلة، ثم اضغط "حفظ كل المباريات".</div>
+  </div>
+
+  <div class="card">
+    <h2>الإعداد العام</h2>
+    <label>آخر وقت للتوقع (ساعات قبل المباراة)</label>
+    <input id="deadlineHoursBefore" type="number" value="2" /><button id="saveSettingsBtn">حفظ</button>
+  </div>
+
+  <div class="card">
+    <h2>المباريات الحالية</h2>
+    <div id="matchesAdminList"></div>
+  </div>
+
+  <div class="card">
+    <h2>خصم نقاط</h2>
+    <form id="deductPointsForm">
+      <input id="playerName" placeholder="اسم اللاعب" /><br>
+      <input id="pointsDeduct" type="number" placeholder="عدد النقاط" /><br>
+      <input id="deductReason" placeholder="السبب" /><br>
+      <button type="submit">خصم نقاط</button>
+    </form>
+  </div>
+</div>
+
+<script type="module">
+import { firebaseConfig } from './firebase_config.js';
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+import { getFirestore, collection, addDoc, onSnapshot, query, orderBy, where, getDocs, doc, setDoc, updateDoc, deleteDoc, runTransaction } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+
+// load teams.json and populate selects
+async function loadTeamsAndPopulate(){
+  try{
+    const res = await fetch('teams.json');
+    const data = await res.json();
+    const teams = [].concat(...Object.values(data)).flat ? [].concat(...Object.values(data)) : [].concat(data.Leagues? Object.values(data.Leagues).flat():[], data.Clubs||[], data.NationalTeams||[]);
+    const uniq = Array.from(new Set(teams.filter(Boolean))).sort((a,b)=>a.localeCompare(b,'ar'));
+    localStorage.setItem('fp_teams', JSON.stringify(uniq));
+    document.getElementById('teamsSummary').textContent = 'الفرق المحملة: ' + uniq.length;
+    document.querySelectorAll('.bulk-home, .bulk-away').forEach(sel=>{
+      sel.innerHTML = '<option value="">-- اختر فريق --</option>';
+      uniq.forEach(t=>{ const opt=document.createElement('option'); opt.value=t; opt.textContent=t; sel.appendChild(opt); });
+    });
+  }catch(err){
+    document.getElementById('teamsSummary').textContent = 'خطأ في تحميل teams.json';
+    console.error(err);
+  }
+}
+
+// Bulk rows template
+const tpl = document.getElementById('bulk-template');
+function addBulkRow(){
+  const tr = tpl.content.cloneNode(true);
+  document.getElementById('matchesBulk').appendChild(tr);
+  loadTeamsAndPopulate();
+}
+document.getElementById('addRowBulk').onclick = ()=> addBulkRow();
+document.getElementById('addBulkBtn').onclick = async ()=>{
+  const rows = document.querySelectorAll('.bulk-row');
+  let added = 0;
+  for(const r of rows){
+    const home = r.querySelector('.bulk-home').value;
+    const away = r.querySelector('.bulk-away').value;
+    const date = r.querySelector('.bulk-date').value;
+    if(!home||!away||!date) continue;
+    await addDoc(collection(db,'matches'), {home,away,date:new Date(date).toISOString(),result:null,createdAt:new Date().toISOString()});
+    added++;
+  }
+  alert('تم إضافة '+added+' مباراة');
+};
+
+// save settings
+document.getElementById('saveSettingsBtn').onclick = async ()=>{
+  const hours = parseInt(document.getElementById('deadlineHoursBefore').value)||2;
+  await setDoc(doc(db,'settings','global'), {deadlineHoursBefore: hours}, {merge:true});
+  alert('تم حفظ الإعداد');
+};
+
+// render existing matches
+const mq = query(collection(db,'matches'), orderBy('date','asc'));
+onSnapshot(mq, snap=>{
+  const out = document.getElementById('matchesAdminList');
+  out.innerHTML = '';
+  snap.forEach(d=>{
+    const m = {id:d.id, ...d.data()};
+    const div = document.createElement('div');
+    div.className = 'card';
+    div.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;">
+      <div><strong>${m.home}</strong> vs <strong>${m.away}</strong><div class="small">موعد: ${new Date(m.date).toLocaleString()}</div></div>
+      <div><input type="text" placeholder="مثال: 2-1" id="res_${m.id}" /> <button onclick="saveResult('${m.id}')">حفظ</button> <button onclick="deleteMatch('${m.id}')">حذف</button></div>
+    </div><div class="small">النتيجة: ${m.result||'غير مدخلة'}</div>`;
+    out.appendChild(div);
+  });
+});
+
+window.saveResult = async (id)=>{
+  const val = document.getElementById('res_'+id).value.trim();
+  if(!/^\d+-\d+$/.test(val)) return alert('أدخل النتيجة بشكل صحيح');
+  await updateDoc(doc(db,'matches',id), {result: val});
+  const preds = await getDocs(query(collection(db,'predictions'), where('matchId','==', id)));
+  for(const pdoc of preds.docs){
+    const p = pdoc.data();
+    if(p.prediction === val){
+      const userRef = doc(db,'users', p.userId);
+      await runTransaction(db, async (tx)=>{
+        const u = await tx.get(userRef);
+        const cur = u.exists()? (u.data().score||0) : 0;
+        tx.set(userRef, {score: cur+2, name: p.userName}, {merge:true});
+      });
+    }
+  }
+  alert('تم حفظ النتيجة وحساب النقاط');
+};
+
+window.deleteMatch = async (id)=>{
+  if(!confirm('تأكيد الحذف؟')) return;
+  await deleteDoc(doc(db,'matches',id));
+  alert('تم الحذف');
+};
+
+document.getElementById('deductPointsForm').onsubmit = async (e)=>{
+  e.preventDefault();
+  const name = document.getElementById('playerName').value.trim();
+  const amount = parseInt(document.getElementById('pointsDeduct').value)||0;
+  const reason = document.getElementById('deductReason').value.trim();
+  if(!name||!amount||!reason) return alert('املأ الحقول');
+  const usersSnap = await getDocs(query(collection(db,'users'), where('name','==', name)));
+  if(usersSnap.empty) return alert('لم نجد المستخدم');
+  const uDoc = usersSnap.docs[0];
+  await updateDoc(doc(db,'users',uDoc.id), { score: (uDoc.data().score||0) - Math.abs(amount) });
+  alert('تم خصم النقاط');
+};
+
+(async ()=>{
+  await loadTeamsAndPopulate();
+  addBulkRow(); addBulkRow(); addBulkRow();
+})();
+
+</script>
+</body></html>

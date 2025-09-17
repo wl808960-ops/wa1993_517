@@ -1,0 +1,11 @@
+@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;700&display=swap');
+body { font-family: 'Cairo', sans-serif; background:#f4f6f9; color:#222; margin:0; }
+.header { background:#0b2b4a; color:#fff; padding:14px; display:flex; justify-content:space-between; align-items:center; }
+.header a{ color:#fff; text-decoration:none; margin-left:12px; font-weight:600 }
+.container{ width:95%; max-width:1100px; margin:20px auto; }
+.card{ background:#fff; padding:16px; border-radius:8px; box-shadow:0 6px 18px rgba(0,0,0,0.06); margin-bottom:16px; }
+input, select, textarea, button { padding:10px; border-radius:6px; border:1px solid #ddd; }
+button{ background:#ff7a00; color:#fff; border:none; cursor:pointer; font-weight:700; }
+.small{ font-size:13px; color:#666 }
+.table{ width:100%; border-collapse:collapse; }
+.table th, .table td{ padding:8px; border-bottom:1px solid #eee; text-align:left }

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head><meta charset="utf-8"><title>صفحة المشاركين - توقعات</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<div class="header"><div>صفحة المشاركين</div><div><a href="admin.html">لوحة المدير</a></div></div>
+<div class="container">
+  <div class="card">
+    <h2>المباريات المتاحة</h2>
+    <div id="matchesList"></div>
+  </div>
+  <div class="card">
+    <h2>ترتيب سريع</h2>
+    <div id="quickRanking"></div>
+  </div>
+</div>
+
+<script type="module">
+import { firebaseConfig } from './firebase_config.js';
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+import { getFirestore, collection, query, orderBy, onSnapshot, addDoc, getDocs } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+
+function uid(){ return 'u_'+Date.now()+'_'+Math.floor(Math.random()*1000); }
+
+const mq = query(collection(db,'matches'), orderBy('date','asc'));
+onSnapshot(mq, async snap=>{
+  const container = document.getElementById('matchesList'); container.innerHTML='';
+  const settingsSnap = await getDocs(query(collection(db,'settings')));
+  let settings = {deadlineHoursBefore:2};
+  settingsSnap.forEach(s=>Object.assign(settings, s.data()));
+  snap.forEach(docSnap=>{
+    const m = {id:docSnap.id, ...docSnap.data()};
+    const cutoff = new Date(new Date(m.date).getTime() - (settings.deadlineHoursBefore||2)*60*60*1000);
+    const canPredict = new Date() < cutoff;
+    const div = document.createElement('div'); div.className='card';
+    div.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;">
+      <div><strong>${m.home}</strong> vs <strong>${m.away}</strong><div class="small">موعد: ${new Date(m.date).toLocaleString()}</div></div>
+      <div>${ canPredict ? `<input id='p_${m.id}' placeholder='مثال: 2-1'/> <button onclick="submitPrediction('${m.id}')">توقع</button>` : '<span class="small">التوقع مغلق</span>' }</div>
+    </div><div class="small">النتيجة: ${m.result||' - '}</div>`;
+    container.appendChild(div);
+  });
+});
+
+window.submitPrediction = async function(matchId){
+  const el = document.getElementById('p_'+matchId);
+  if(!el) return alert('حقل التوقع غير موجود');
+  const val = el.value.trim();
+  if(!/^\d+-\d+$/.test(val)) return alert('أدخل بصيغة مثل 2-1');
+  let user = localStorage.getItem('fp_user');
+  if(!user){
+    const name = prompt('أدخل اسمك:');
+    if(!name) return alert('الاسم مطلوب');
+    const id = uid(); user = JSON.stringify({id,name}); localStorage.setItem('fp_user', user);
+    await addDoc(collection(db,'users'), {id, name, score:0});
+  } else user = JSON.parse(user);
+  await addDoc(collection(db,'predictions'), {matchId, userId:user.id, userName:user.name, prediction:val, ts:new Date().toISOString()});
+  alert('تم حفظ توقعك');
+  el.value='';
+};
+
+// quick ranking
+const rq = query(collection(db,'users'), orderBy('score','desc'));
+onSnapshot(rq, snap=>{
+  const out = document.getElementById('quickRanking'); out.innerHTML='';
+  let i=1;
+  snap.forEach(d=>{ const u = d.data(); const div=document.createElement('div'); div.className='card'; div.innerHTML=`${i}. ${u.name} - ${u.score||0} نقاط`; out.appendChild(div); i++; });
+});
+</script>
+</body></html>
